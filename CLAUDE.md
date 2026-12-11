@@ -8,10 +8,12 @@ Runs from MultiDeck (github.com/wrmichael/MultiDeck) or on its own. README.md is
 - ESP-IDF 6.1 in `C:\Espressif`. Start from `start.bat` (ESP-IDF PowerShell, `IDF_COMPONENT_MANAGER=0`).
 - **The component manager stays off.** Every component is vendored in `components/` (EK79007, GT911,
   esp_lcd_touch, esp_codec_dev, esp_hosted = RigDeck's patched copy, multideck_return).
-- Build: `idf.py build`. Delete `sdkconfig` after changing `sdkconfig.defaults`.
+- Build: `powershell -ExecutionPolicy Bypass -File tools\sync_config.ps1` then `idf.py build` (sync_config deletes
+  `sdkconfig` when `sdkconfig.defaults` is newer). Double-click: `tools\update_flash.bat` (pull, build, flash on its own),
+  `tools\release.bat` (pull, release files). **Both run `git checkout -- .` and `git pull`: commit first.**
 - Flash on its own: `idf.py -p COMx flash` (replaces MultiDeck in factory). With MultiDeck: put
   `build\moriadeck.bin` in the card's `firmware` folder. **Ask the user before flashing.**
-- Release: bump `version.txt`, `.\release.ps1`, commit `docs` + `version.txt`.
+- Release: bump `version.txt`, `.\release.ps1` (or `tools\release.bat`), commit `docs` + `version.txt`.
 - Serial log: as MultiDeck (`tools\capture.bat` there). The card's `moriadeck/log.txt` has every E/W line too.
 
 ## Testing without the board

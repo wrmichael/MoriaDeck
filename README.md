@@ -98,6 +98,9 @@ idf.py -p COM5 flash            (on its own; or put build\moriadeck.bin on Multi
 .\release.ps1                   (release files in docs\)
 ```
 
+Or double-click, as for RigDeck and MultiDeck: `tools\update_flash.bat` (pull, build, flash on its own) and
+`tools\release.bat` (pull, build the release files). Both discard local changes (`git checkout -- .`).
+
 On Linux: `source tools/env.sh` (edit the paths), `idf.py build`, `sh tools/release.sh`.
 
 **On a PC, without the board:** `sh host/build.sh` builds the same game, screen and web API for Linux;
