@@ -241,11 +241,29 @@ bool pak_load(const char *path)
     if (sz < 64 || sz > 16 * 1024 * 1024) { close(fd); plat_log('E', "asset pack: wrong size %ld", (long)sz); return false; }
     uint8_t *b = malloc(sz);
     if (!b) { close(fd); plat_log('E', "asset pack: no memory for %ld bytes", (long)sz); return false; }
+    // the CRC the download checked (moria.crc next to it): a read from this board's card can go wrong,
+    // so the pack is read again (up to 3 times) when it does not match
+    uint32_t want = 0;
+    char cp[160];
+    snprintf(cp, sizeof cp, "%.*s.crc", (int)(strlen(path) > 4 ? strlen(path) - 4 : strlen(path)), path);
+    int cf = open(cp, O_RDONLY);
+    if (cf >= 0) { char t[16] = ""; if (read(cf, t, 15) > 0) want = (uint32_t)strtoul(t, NULL, 16); close(cf); }
     off_t got = 0;
-    while (got < sz) {
-        int n = read(fd, b + got, (sz - got) > 65536 ? 65536 : (size_t)(sz - got));
-        if (n <= 0) break;
-        got += n;
+    for (int tries = 0; tries < 3; tries++) {
+        lseek(fd, 0, SEEK_SET);
+        got = 0;
+        while (got < sz) {
+            int n = read(fd, b + got, (sz - got) > 65536 ? 65536 : (size_t)(sz - got));
+            if (n <= 0) break;
+            got += n;
+        }
+        if (!want || got != sz) break;
+        uint32_t c = ~0u;
+        for (off_t i = 0; i < got; i++) { c ^= b[i]; for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & -(c & 1)); }
+        c = ~c;
+        if (c == want) break;
+        plat_log('W', "asset pack: read %d gave CRC %08lx, expected %08lx", tries + 1, (unsigned long)c, (unsigned long)want);
+        if (tries == 2) plat_log('E', "asset pack: still different after 3 reads; using it anyway");
     }
     close(fd);
     if (got != sz || memcmp(b, "MPAK", 4)) { free(b); plat_log('E', "asset pack: damaged (read %ld of %ld)", (long)got, (long)sz); return false; }

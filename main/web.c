@@ -114,7 +114,32 @@ static uint32_t crc32_update(uint32_t crc, const uint8_t *p, int n)
     return ~crc;
 }
 
-static int http_get(const char *url, int fd, char *mem, int memmax, long expect)
+// The download is written the way MultiDeck stores uploads on this board: the card (SDMMC slot 0) and the
+// Wi-Fi chip (slot 1) share one controller, and data written while Wi-Fi is busy has been seen to land damaged.
+// So the file goes to the card in 32 kB pieces; each piece is read back and compared before the next, and
+// written again (up to 3 times) when the card gives back something else. The CRC-32 of what arrived over the
+// network and of what is on the card are both checked against version.txt, and both go to the log.
+#define PIECE (32 * 1024)
+static uint8_t *s_piece, *s_back;
+static int s_rewrites;
+
+static bool put_piece(int fd, long off, int n)
+{
+    for (int attempt = 1; attempt <= 3; attempt++) {
+        bool w = lseek(fd, off, SEEK_SET) == off && write(fd, s_piece, n) == n && fsync(fd) == 0;
+        bool r = w && lseek(fd, off, SEEK_SET) == off && read(fd, s_back, n) == n;
+        if (r && memcmp(s_piece, s_back, n) == 0) return true;
+        int i = 0;
+        if (r) while (i < n && s_piece[i] == s_back[i]) i++;
+        ESP_LOGW(TAG, "asset pack: piece at %ld %s (attempt %d), first difference at +0x%x", off,
+                 !w ? "could not be written" : !r ? "could not be read back" : "read back from the card differs", attempt, i);
+        s_rewrites++;
+    }
+    return false;
+}
+
+// GET url; into mem (small files) or, with fd >= 0, onto the card in checked pieces. Returns bytes, -1 on failure.
+static long http_get(const char *url, int fd, char *mem, int memmax, long expect, uint32_t *net_crc)
 {
     esp_http_client_config_t c = {.url = url, .crt_bundle_attach = esp_crt_bundle_attach, .timeout_ms = 15000, .buffer_size = 4096};
     esp_http_client_handle_t h = esp_http_client_init(&c);
@@ -122,66 +147,99 @@ static int http_get(const char *url, int fd, char *mem, int memmax, long expect)
     if (esp_http_client_open(h, 0) != ESP_OK) { esp_http_client_cleanup(h); snprintf(s_dl_why, sizeof s_dl_why, "Could not reach GitHub."); return -1; }
     esp_http_client_fetch_headers(h);
     int status = esp_http_client_get_status_code(h);
-    if (status != 200) { esp_http_client_cleanup(h); snprintf(s_dl_why, sizeof s_dl_why, "GitHub answered %d.", status); return -1; }
-    static char buf[8192];
-    long got = 0;
+    if (status != 200) { esp_http_client_close(h); esp_http_client_cleanup(h); snprintf(s_dl_why, sizeof s_dl_why, "GitHub answered %d.", status); return -1; }
+    long got = 0, fill = 0;
+    uint32_t crc = 0;
     for (;;) {
-        int n = esp_http_client_read(h, buf, sizeof buf);
+        int room = fd >= 0 ? PIECE - (int)fill : 4096;
+        char tmp[4096];
+        char *dst = fd >= 0 ? (char *)s_piece + fill : tmp;
+        int n = esp_http_client_read(h, dst, room);
         if (n < 0) { got = -1; snprintf(s_dl_why, sizeof s_dl_why, "The download was cut off."); break; }
         if (n == 0) break;
-        if (fd >= 0 && write(fd, buf, n) != n) { got = -1; snprintf(s_dl_why, sizeof s_dl_why, "Could not write to the card."); break; }
-        if (mem && got + n < memmax) { memcpy(mem + got, buf, n); mem[got + n] = 0; }
+        crc = crc32_update(crc, (const uint8_t *)dst, n);
+        if (fd < 0 && mem && got + n < memmax) { memcpy(mem + got, dst, n); mem[got + n] = 0; }
         got += n;
+        if (fd >= 0) {
+            fill += n;
+            if (fill == PIECE) {
+                if (!put_piece(fd, got - fill, (int)fill)) { got = -1; snprintf(s_dl_why, sizeof s_dl_why, "The card did not keep the file, three times."); break; }
+                fill = 0;
+            }
+        }
         if (expect > 0) s_pct = (int)(got * 100 / expect);
     }
+    if (got >= 0 && fd >= 0 && fill > 0 && !put_piece(fd, got - fill, (int)fill)) { got = -1; snprintf(s_dl_why, sizeof s_dl_why, "The card did not keep the file, three times."); }
     esp_http_client_close(h);
     esp_http_client_cleanup(h);
-    return (int)got;
+    if (net_crc) *net_crc = crc;
+    return got;
+}
+
+static uint32_t card_crc(const char *path)
+{
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return 0;
+    uint32_t c = 0;
+    int n;
+    while ((n = read(fd, s_back, PIECE)) > 0) c = crc32_update(c, s_back, n);
+    close(fd);
+    return c;
 }
 
 static void dl_task(void *arg)
 {
     char ver[128] = "";
     s_pct = 0;
-    if (http_get(BASE_URL "version.txt", -1, ver, sizeof ver, 0) <= 0) { ESP_LOGE(TAG, "asset version: %s", s_dl_why); s_dl = 3; vTaskDelete(NULL); }
+    s_rewrites = 0;
+    if (!s_piece) s_piece = heap_caps_malloc(PIECE, MALLOC_CAP_SPIRAM);
+    if (!s_back) s_back = heap_caps_malloc(PIECE, MALLOC_CAP_SPIRAM);
+    if (!s_piece || !s_back) { snprintf(s_dl_why, sizeof s_dl_why, "Out of memory."); s_dl = 3; vTaskDelete(NULL); }
+    if (http_get(BASE_URL "version.txt", -1, ver, sizeof ver, 0, NULL) <= 0) { ESP_LOGE(TAG, "asset version: %s", s_dl_why); s_dl = 3; vTaskDelete(NULL); }
     char v[32] = "";
     long size = 0;
     unsigned long crc = 0;
     sscanf(ver, "%31s %ld %lx", v, &size, &crc);
-    ESP_LOGI(TAG, "downloading asset pack %s (%ld bytes)", v, size);
     char part[96];
     snprintf(part, sizeof part, "%s.part", plat_path("moria.pak"));
-    int fd = open(part, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd < 0) { snprintf(s_dl_why, sizeof s_dl_why, "Could not write to the card."); ESP_LOGE(TAG, "%s", s_dl_why); s_dl = 3; vTaskDelete(NULL); }
-    int got = http_get(BASE_URL "moria.pak", fd, NULL, 0, size);
-    fsync(fd);
-    close(fd);
-    if (got != size) {
-        if (got >= 0) snprintf(s_dl_why, sizeof s_dl_why, "Got %d of %ld bytes.", got, size);
-        ESP_LOGE(TAG, "asset pack download: %s", s_dl_why);
-        unlink(part);
-        s_dl = 3;
+    for (int tries = 1; tries <= 2; tries++) {
+        ESP_LOGI(TAG, "downloading asset pack %s (%ld bytes, CRC %08lx), try %d", v, size, crc, tries);
+        s_pct = 0;
+        int fd = open(part, O_RDWR | O_CREAT | O_TRUNC, 0644);
+        if (fd < 0) { snprintf(s_dl_why, sizeof s_dl_why, "Could not write to the card."); break; }
+        uint32_t net = 0;
+        long got = http_get(BASE_URL "moria.pak", fd, NULL, 0, size, &net);
+        close(fd);
+        if (got != size) {
+            if (got >= 0) snprintf(s_dl_why, sizeof s_dl_why, "Got %ld of %ld bytes.", got, size);
+            ESP_LOGE(TAG, "asset pack download: %s", s_dl_why);
+            continue;
+        }
+        if (crc && net != crc) {
+            snprintf(s_dl_why, sizeof s_dl_why, "The download arrived damaged (CRC).");
+            ESP_LOGE(TAG, "asset pack: CRC of what arrived %08lx, expected %08lx", (unsigned long)net, crc);
+            continue;
+        }
+        // the whole file as the card gives it back; a read can go wrong too, so read again before giving up
+        uint32_t onc = 0;
+        for (int r = 0; r < 3; r++) { onc = card_crc(part); if (!crc || onc == crc) break; ESP_LOGW(TAG, "asset pack: CRC read from the card %08lx (read %d)", (unsigned long)onc, r + 1); }
+        if (crc && onc != crc) {
+            snprintf(s_dl_why, sizeof s_dl_why, "The file on the card is damaged (CRC).");
+            ESP_LOGE(TAG, "asset pack: arrived right (%08lx) but the card gives back %08lx; pieces written again: %d", (unsigned long)net, (unsigned long)onc, s_rewrites);
+            continue;
+        }
+        unlink(plat_path("moria.pak"));
+        rename(part, plat_path("moria.pak"));
+        // the expected CRC, so loading can check the pack too (gfx.c)
+        int cf = open(plat_path("moria.crc"), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (cf >= 0) { char b[16]; int k = snprintf(b, sizeof b, "%08lx\n", crc); write(cf, b, k); fsync(cf); close(cf); }
+        ESP_LOGI(TAG, "asset pack %s saved to the card (pieces written again: %d)", v, s_rewrites);
+        s_pct = 100;
+        s_dl = 2;
         vTaskDelete(NULL);
     }
-    // check it as written on the card
-    fd = open(part, O_RDONLY);
-    uint32_t c = 0;
-    static uint8_t b[8192];
-    int n;
-    while (fd >= 0 && (n = read(fd, b, sizeof b)) > 0) c = crc32_update(c, b, n);
-    if (fd >= 0) close(fd);
-    if (crc && c != crc) {
-        snprintf(s_dl_why, sizeof s_dl_why, "The file on the card is damaged (CRC).");
-        ESP_LOGE(TAG, "asset pack: CRC %08lx, expected %08lx", (unsigned long)c, crc);
-        unlink(part);
-        s_dl = 3;
-        vTaskDelete(NULL);
-    }
-    unlink(plat_path("moria.pak"));
-    rename(part, plat_path("moria.pak"));
-    ESP_LOGI(TAG, "asset pack %s saved to the card", v);
-    s_pct = 100;
-    s_dl = 2;
+    unlink(part);
+    s_dl = 3;
     vTaskDelete(NULL);
 }
 
