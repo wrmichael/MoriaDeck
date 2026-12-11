@@ -867,6 +867,16 @@ bool ui_step(uint32_t t, bool down, int x, int y)
         if (r3d_animating(0)) redraw = true;
     }
     if (scr == S_SPLASH || scr == S_NET || scr == S_DOWNLOAD || kb.on) redraw = true;
+    // a download started from the web page: load the pictures when it is done
+    {
+        static int last_dl;
+        int pct; char why[8];
+        int dl = plat_download_state(&pct, why, sizeof why);
+        if (dl == 2 && last_dl == 1 && scr != S_DOWNLOAD) { pak_load(plat_path("moria.pak")); redraw = true; }
+        last_dl = dl;
+    }
+    // pictures uploaded from the web page while this screen waits for them
+    if ((scr == S_DOWNLOAD || scr == S_CARD) && assets_ok()) go(S_TITLE);
     if (scan_pending) redraw = true;
     bool r = redraw;
     redraw = false;

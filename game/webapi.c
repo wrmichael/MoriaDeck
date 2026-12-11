@@ -21,6 +21,8 @@
 #include "world.h"
 #include "plat.h"
 #include "sprites.h"
+#include "gfx.h"
+#include <sys/stat.h>
 
 // ---- a small JSON writer --------------------------------------------------------------------------------
 typedef struct { char *b; int n, max; } J;
@@ -369,6 +371,95 @@ static int import_char(const char *s, int len, uint32_t tok, char *why, int wn)
     return slot;
 }
 
+
+// ---- the game's files on the card: list, delete, upload in checked pieces ---------------------------------------
+static const char *const k_files[] = {"moria.pak", "moria.crc", "save.dat", "log.txt", "log.old.txt"};
+static bool file_ok(const char *n) { for (size_t i = 0; i < sizeof k_files / sizeof k_files[0]; i++) if (!strcmp(n, k_files[i])) return true; return false; }
+
+static uint32_t crc32b(uint32_t crc, const uint8_t *p, int n)
+{
+    crc = ~crc;
+    while (n--) { crc ^= *p++; for (int k = 0; k < 8; k++) crc = (crc >> 1) ^ (0xEDB88320u & -(crc & 1)); }
+    return ~crc;
+}
+
+// POST /api/upload?name=moria.pak&off=N&total=T&crc=C (C = CRC-32 of this piece), body: up to 32 kB.
+// As MultiDeck's uploads on this board: a piece damaged on arrival is asked for again ({"retry":1}); each piece is
+// written to <name>.up, read back and written again when the card gives back something else; when the last piece
+// is in, the whole file's CRC (fcrc=) is checked as read from the card, then it replaces <name>.
+#define UP_PIECE (32 * 1024)
+static void api_upload(J *j, WebResp *r, const char *q, const char *body, int len)
+{
+    char name[32], tmp[128];
+    if (!qget(q, "name", name, sizeof name) || strcmp(name, "moria.pak")) { error(r, j, 400, "Only moria.pak can be uploaded here (saved games: Upload a saved game)."); return; }
+    long off = qint(q, "off", -1), total = qint(q, "total", -1);
+    char cb[16] = "0";
+    qget(q, "crc", cb, sizeof cb);
+    uint32_t want = (uint32_t)strtoul(cb, NULL, 16);
+    if (off < 0 || total <= 0 || total > 16L * 1024 * 1024 || !body || len <= 0 || len > UP_PIECE || off + len > total) { error(r, j, 400, "Bad piece."); return; }
+    if (!plat_card_ok()) { error(r, j, 409, "There is no microSD card in the board."); return; }
+    if (crc32b(0, (const uint8_t *)body, len) != want) {
+        plat_log('W', "upload %s: piece at %ld arrived damaged; asking again", name, off);
+        jraw(j, "{\"retry\":1}");
+        return;
+    }
+    snprintf(tmp, sizeof tmp, "%s.up", plat_path(name));
+    static uint8_t *back;
+    if (!back) back = malloc(UP_PIECE);
+    if (!back) { error(r, j, 500, "Out of memory."); return; }
+    int fd = open(tmp, off == 0 ? (O_RDWR | O_CREAT | O_TRUNC) : O_RDWR, 0644);
+    if (fd < 0) { error(r, j, 500, off == 0 ? "Could not write to the card." : "No upload in progress. Start again."); return; }
+    bool kept = false;
+    for (int attempt = 1; attempt <= 3 && !kept; attempt++) {
+        bool w = lseek(fd, off, SEEK_SET) == off && write(fd, body, len) == len && fsync(fd) == 0;
+        bool rd = w && lseek(fd, off, SEEK_SET) == off && read(fd, back, len) == len;
+        kept = rd && memcmp(body, back, len) == 0;
+        if (!kept) plat_log('W', "upload %s: piece at %ld %s (attempt %d)", name, off, !w ? "could not be written" : !rd ? "could not be read back" : "read back from the card differs", attempt);
+    }
+    close(fd);
+    if (!kept) { unlink(tmp); error(r, j, 500, "The card did not keep a piece, three times. The log has the details."); return; }
+    if (off + len < total) { jf(j, "{\"ok\":1,\"have\":%ld}", off + len); return; }
+    // the last piece: check the whole file as the card gives it back (reading again if a read goes wrong)
+    char fb[16] = "0";
+    qget(q, "fcrc", fb, sizeof fb);
+    uint32_t fwant = (uint32_t)strtoul(fb, NULL, 16), got = 0;
+    for (int tries = 0; tries < 3; tries++) {
+        fd = open(tmp, O_RDONLY);
+        got = 0;
+        int n;
+        long size = 0;
+        while (fd >= 0 && (n = read(fd, back, UP_PIECE)) > 0) { got = crc32b(got, back, n); size += n; }
+        if (fd >= 0) close(fd);
+        if (got == fwant && size == total) break;
+        plat_log('W', "upload %s: whole file read %d: CRC %08lx, expected %08lx", name, tries + 1, (unsigned long)got, (unsigned long)fwant);
+    }
+    if (got != fwant) { unlink(tmp); error(r, j, 500, "The file on the card does not match what was sent. Try again; the log has the details."); return; }
+    unlink(plat_path(name));
+    rename(tmp, plat_path(name));
+    int cf = open(plat_path("moria.crc"), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (cf >= 0) { char b[16]; int k = snprintf(b, sizeof b, "%08lx\n", (unsigned long)fwant); write(cf, b, k); fsync(cf); close(cf); }
+    bool loaded = pak_load(plat_path("moria.pak"));
+    plat_log('I', "uploaded %s from the web page (%ld bytes)%s", name, total, loaded ? "" : ", but it would not load");
+    jf(j, "{\"ok\":1,\"done\":1,\"loaded\":%d,\"version\":", loaded); jstr(j, pak_version()); jraw(j, "}");
+}
+
+static void api_files(J *j)
+{
+    jf(j, "{\"card\":%d,\"pak\":%d,\"pak_version\":", plat_card_ok(), pak_ok()); jstr(j, pak_version());
+    int pct = 0; char why[80] = "";
+    int dl = plat_download_state(&pct, why, sizeof why);
+    jf(j, ",\"download\":%d,\"pct\":%d,\"why\":", dl, pct); jstr(j, why);
+    jraw(j, ",\"files\":[");
+    int n = 0;
+    for (size_t i = 0; i < sizeof k_files / sizeof k_files[0]; i++) {
+        struct stat st;
+        if (stat(plat_path(k_files[i]), &st) != 0) continue;
+        if (n++) jraw(j, ",");
+        jf(j, "{\"name\":\"%s\",\"size\":%ld}", k_files[i], (long)st.st_size);
+    }
+    jraw(j, "]}");
+}
+
 // ---- the handler --------------------------------------------------------------------------------------------------------
 void webapi_handle(const char *method, const char *path, const char *q, const char *body, int body_len,
                    char *out, int outmax, WebResp *r)
@@ -521,6 +612,22 @@ void webapi_handle(const char *method, const char *path, const char *q, const ch
         jraw(&j, ",\"why\":"); jstr(&j, why);
         jraw(&j, ",\"hotspot\":"); jstr(&j, hn);
         jraw(&j, "}");
+    } else if (!strcmp(path, "/api/files")) {
+        api_files(&j);
+    } else if (!strcmp(path, "/api/upload") && post) {
+        api_upload(&j, r, q, body, body_len);
+    } else if (!strcmp(path, "/api/delete") && post) {
+        char name[32];
+        if (!qget(q, "name", name, sizeof name) || !file_ok(name)) { error(r, &j, 400, "Not one of the game's files."); goto done; }
+        int e = unlink(plat_path(name));
+        if (!strcmp(name, "moria.pak")) unlink(plat_path("moria.crc"));
+        plat_log('I', "deleted %s from the web page%s", name, e ? " (it was not there)" : "");
+        jraw(&j, "{\"ok\":1}");
+    } else if (!strcmp(path, "/api/redownload") && post) {
+        unlink(plat_path("moria.crc"));
+        plat_download_start();
+        plat_log('I', "asset download started from the web page");
+        jraw(&j, "{\"ok\":1}");
     } else if (!strcmp(path, "/api/scan")) {
         static WifiAp aps[20];
         int n = plat_wifi_scan(aps, 20);

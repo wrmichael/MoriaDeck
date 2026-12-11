@@ -499,9 +499,24 @@ function renderOv() {
       <div class="row"><button onclick="download('api/save')">Download the saved game</button>
       <button onclick="document.getElementById('savefile').click()">Upload a saved game…</button><input type="file" id="savefile" style="display:none" onchange="uploadSave(this)"></div>
       <p><b>The board</b></p>
-      <div class="row"><button onclick="openOv('wifi')">Wi-Fi network</button><a href="log.txt" download="moriadeck-log.txt"><button>Download the log</button></a></div>
+      <div class="row"><button onclick="openOv('wifi')">Wi-Fi network</button><a href="log.txt" download="moriadeck-log.txt"><button>Download the log</button></a><button onclick="openOv('files')">Files on the card</button></div>
       <p id="toolMsg" class="small"></p>
       <div class="row"><span style="flex:1"></span><button onclick="closeOv()">Close</button></div>`;
+  } else if (curOv === 'files') {
+    d.innerHTML = `<h2>Files on the card</h2>
+      <p class="small">MoriaDeck keeps these in <code>moriadeck/</code> on the microSD card. <b>moria.pak</b> holds the pictures and fonts
+      (from <a href="https://wrmichael.github.io/MoriaDeck/assets/moria.pak" target="_blank">wrmichael.github.io/MoriaDeck/assets/moria.pak</a>).
+      If it is damaged, delete it and download it again, or upload it from this computer.</p>
+      <div id="fstate" class="small">…</div><div class="list" id="flist"></div>
+      <div class="row">
+        <button class="gold" onclick="document.getElementById('pakfile').click()">Upload moria.pak…</button>
+        <input type="file" id="pakfile" accept=".pak" style="display:none" onchange="uploadPak(this)">
+        <button onclick="redownload()">Download the pictures again now</button>
+      </div>
+      <div class="bar" id="upbar" style="display:none"><i id="upb" style="background:#d4af5a"></i><span id="upt"></span></div>
+      <p id="fmsg" class="small"></p>
+      <div class="row"><span style="flex:1"></span><button onclick="openOv('tools')">Back</button></div>`;
+    refreshFiles();
   } else if (curOv === 'wifi') {
     d.innerHTML = `<h2>Wi-Fi</h2><p id="wifiState" class="small">…</p>
       <div class="list" id="nets"><p class="small">Looking for networks…</p></div>
@@ -526,6 +541,52 @@ async function uploadSave(input) {
   const j = await api('api/save', { method:'POST', body: await f.arrayBuffer() });
   $('toolMsg').textContent = j.error || 'Saved game loaded on the board.';
   input.value = '';
+}
+// ---------------- files on the card ----------------
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(bytes, crc = 0) { crc = ~crc >>> 0; for (let i = 0; i < bytes.length; i++) crc = CRC_T[(crc ^ bytes[i]) & 255] ^ (crc >>> 8); return (~crc) >>> 0; }
+const hex = n => n.toString(16).padStart(8, '0');
+const FILE_INFO = { 'moria.pak':'pictures and fonts', 'moria.crc':'its check sum', 'save.dat':'the saved game', 'log.txt':'errors and warnings', 'log.old.txt':'older log' };
+async function refreshFiles() {
+  const f = await api('api/files');
+  if (!$('flist')) return;
+  if (f.error) { $('fstate').textContent = f.error; return; }
+  const dl = ['', 'downloading ' + f.pct + '%', 'download done', 'download failed: ' + f.why][f.download] || '';
+  $('fstate').innerHTML = (f.card ? '' : '<span class="err">No card in the board.</span> ') + (f.pak ? `Pictures loaded (version ${esc(f.pak_version)}).` : 'No pictures loaded: the board shows plain colours.') + (dl ? ' &middot; ' + esc(dl) : '');
+  $('flist').innerHTML = f.files.map(x => `<button style="cursor:default"><span>${x.name} <span class="small">${FILE_INFO[x.name] || ''}</span></span><span><span class="small">${(x.size / 1024).toFixed(0)} kB</span> &nbsp; <span class="err" style="cursor:pointer" onclick="delFile('${x.name}')">Delete</span></span></button>`).join('') || '<p class="small">No game files on the card yet.</p>';
+  if (f.download === 1) setTimeout(() => curOv === 'files' && refreshFiles(), 1000);
+}
+async function delFile(name) {
+  if (!confirm(`Delete ${name} from the card?` + (name === 'save.dat' ? ' The saved game is gone for good.' : name === 'moria.pak' ? ' It downloads again on the next start (or now, with the button).' : ''))) return;
+  const j = await api(`api/delete?name=${encodeURIComponent(name)}`, { method:'POST' });
+  $('fmsg').textContent = j.error || `${name} deleted.`;
+  refreshFiles();
+}
+async function redownload() {
+  const j = await api('api/redownload', { method:'POST' });
+  $('fmsg').textContent = j.error || 'Downloading on the board (it needs the home network with internet).';
+  refreshFiles();
+}
+async function uploadPak(input) {
+  const f = input.files[0]; input.value = ''; if (!f) return;
+  const data = new Uint8Array(await f.arrayBuffer());
+  if (String.fromCharCode(...data.slice(0, 4)) !== 'MPAK') { $('fmsg').textContent = 'That is not a MoriaDeck moria.pak file.'; return; }
+  const whole = hex(crc32(data)), P = 32768;
+  $('upbar').style.display = '';
+  let retries = 0;
+  for (let off = 0; off < data.length; ) {
+    const piece = data.subarray(off, Math.min(off + P, data.length));
+    let j;
+    try { j = await api(`api/upload?name=moria.pak&off=${off}&total=${data.length}&crc=${hex(crc32(piece))}&fcrc=${whole}`, { method:'POST', body: piece }); }
+    catch (e) { j = { retry:1 }; }
+    if (j.retry) { if (++retries > 20) { $('fmsg').textContent = 'Too many pieces arrived damaged. Try again.'; return; } continue; }
+    if (j.error) { $('fmsg').textContent = j.error; $('upbar').style.display = 'none'; return; }
+    off += piece.length;
+    const pct = Math.round(100 * off / data.length);
+    $('upb').style.width = pct + '%'; $('upt').textContent = `Uploading moria.pak ${pct}%`;
+    if (j.done) $('fmsg').textContent = j.loaded ? `Uploaded and loaded (version ${j.version}). Pieces sent again: ${retries}.` : 'Uploaded, but the board could not load it. See the log.';
+  }
+  refreshFiles();
 }
 async function setWifi() {
   const body = `ssid=${encodeURIComponent($('wssid').value)}&pass=${encodeURIComponent($('wpass').value)}`;

@@ -56,6 +56,8 @@ The page's **Tools** also:
   on another board: carry a hero from one MoriaDeck game to another;
 - **download and upload the saved game** (single player only: while nobody plays from a browser);
 - set the board's **Wi-Fi network**;
+- **files on the card**: see them, **delete** any of them (a damaged `moria.pak`, an old save), **upload `moria.pak`**
+  from the computer (in checked 32 kB pieces), or have the board **download the pictures again now**;
 - **download the log** (`/log.txt`, see below).
 
 ## Installing
