@@ -411,7 +411,7 @@ static void api_upload(J *j, WebResp *r, const char *q, const char *body, int le
     if (fd < 0) { error(r, j, 500, off == 0 ? "Could not write to the card." : "No upload in progress. Start again."); return; }
     bool kept = false;
     for (int attempt = 1; attempt <= 3 && !kept; attempt++) {
-        bool w = lseek(fd, off, SEEK_SET) == off && write(fd, body, len) == len && fsync(fd) == 0;
+        bool w = lseek(fd, off, SEEK_SET) == off && plat_write(fd, body, len) == len && fsync(fd) == 0;
         bool rd = w && lseek(fd, off, SEEK_SET) == off && read(fd, back, len) == len;
         kept = rd && memcmp(body, back, len) == 0;
         if (!kept) plat_log('W', "upload %s: piece at %ld %s (attempt %d)", name, off, !w ? "could not be written" : !rd ? "could not be read back" : "read back from the card differs", attempt);
@@ -437,7 +437,7 @@ static void api_upload(J *j, WebResp *r, const char *q, const char *body, int le
     unlink(plat_path(name));
     rename(tmp, plat_path(name));
     int cf = open(plat_path("moria.crc"), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (cf >= 0) { char b[16]; int k = snprintf(b, sizeof b, "%08lx\n", (unsigned long)fwant); write(cf, b, k); fsync(cf); close(cf); }
+    if (cf >= 0) { char b[16]; int k = snprintf(b, sizeof b, "%08lx\n", (unsigned long)fwant); plat_write(cf, b, k); fsync(cf); close(cf); }
     bool loaded = pak_load(plat_path("moria.pak"));
     plat_log('I', "uploaded %s from the web page (%ld bytes)%s", name, total, loaded ? "" : ", but it would not load");
     jf(j, "{\"ok\":1,\"done\":1,\"loaded\":%d,\"version\":", loaded); jstr(j, pak_version()); jraw(j, "}");
@@ -583,7 +583,7 @@ void webapi_handle(const char *method, const char *path, const char *q, const ch
         char tmp[128];
         snprintf(tmp, sizeof tmp, "%s", plat_path("upload.dat"));
         int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        if (fd < 0 || write(fd, body, body_len) != body_len) { if (fd >= 0) close(fd); error(r, &j, 500, "Could not write to the card."); goto done; }
+        if (fd < 0 || plat_write(fd, body, body_len) != body_len) { if (fd >= 0) close(fd); error(r, &j, 500, "Could not write to the card."); goto done; }
         fsync(fd);
         close(fd);
         static World keep;

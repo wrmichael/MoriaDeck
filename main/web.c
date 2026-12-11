@@ -126,7 +126,7 @@ static int s_rewrites;
 static bool put_piece(int fd, long off, int n)
 {
     for (int attempt = 1; attempt <= 3; attempt++) {
-        bool w = lseek(fd, off, SEEK_SET) == off && write(fd, s_piece, n) == n && fsync(fd) == 0;
+        bool w = lseek(fd, off, SEEK_SET) == off && plat_write(fd, s_piece, n) == n && fsync(fd) == 0;
         bool r = w && lseek(fd, off, SEEK_SET) == off && read(fd, s_back, n) == n;
         if (r && memcmp(s_piece, s_back, n) == 0) return true;
         int i = 0;
@@ -232,7 +232,7 @@ static void dl_task(void *arg)
         rename(part, plat_path("moria.pak"));
         // the expected CRC, so loading can check the pack too (gfx.c)
         int cf = open(plat_path("moria.crc"), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        if (cf >= 0) { char b[16]; int k = snprintf(b, sizeof b, "%08lx\n", crc); write(cf, b, k); fsync(cf); close(cf); }
+        if (cf >= 0) { char b[16]; int k = snprintf(b, sizeof b, "%08lx\n", crc); plat_write(cf, b, k); fsync(cf); close(cf); }
         ESP_LOGI(TAG, "asset pack %s saved to the card (pieces written again: %d)", v, s_rewrites);
         s_pct = 100;
         s_dl = 2;

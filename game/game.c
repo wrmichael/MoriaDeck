@@ -1517,7 +1517,7 @@ bool game_save(const char *path)
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) return false;
     uint32_t hdr[2] = {SAVE_MAGIC, (uint32_t)sizeof W};
-    bool ok = write(fd, hdr, sizeof hdr) == (int)sizeof hdr && write(fd, &W, sizeof W) == (int)sizeof W;
+    bool ok = plat_write(fd, hdr, sizeof hdr) == (int)sizeof hdr && plat_write(fd, &W, sizeof W) == (int)sizeof W;
     fsync(fd);
     close(fd);
     if (!ok) { unlink(tmp); return false; }

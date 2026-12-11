@@ -18,6 +18,10 @@ void plat_wifi_join(const char *ssid, const char *pass);    // saves the network
 int  plat_wifi_scan(WifiAp *out, int max);                  // blocking, a few seconds
 void plat_wifi_hotspot(char *name, int n, char *pass, int pn);
 
+// Writes n bytes to a file on the card; returns n, or -1. On the board it goes through a small buffer in
+// internal RAM: writes straight from PSRAM came back damaged from this board's card (first hardware run).
+int  plat_write(int fd, const void *buf, int n);
+
 // Files on the card. Paths are relative to the game's folder (moriadeck/ on the card).
 bool plat_card_ok(void);
 const char *plat_path(const char *name);                    // full path of a file in the game's folder

@@ -50,6 +50,7 @@ void plat_wifi_join(const char *ssid, const char *pass) { plat_log('I', "wifi jo
 int plat_wifi_scan(WifiAp *out, int max) { (void)max; snprintf(out[0].ssid, 33, "HomeNet"); out[0].rssi = -50; out[0].secure = true; snprintf(out[1].ssid, 33, "Neighbours"); out[1].rssi = -80; out[1].secure = true; return 2; }
 void plat_wifi_hotspot(char *name, int n, char *pass, int pn) { snprintf(name, n, "MoriaDeck-PC"); snprintf(pass, pn, "moriadeck"); }
 bool plat_card_ok(void) { return true; }
+int plat_write(int fd, const void *buf, int n) { return write(fd, buf, n) == n ? n : -1; }
 const char *plat_path(const char *name) { static char b[4][300]; static int k; k = (k + 1) & 3; snprintf(b[k], sizeof b[k], "%s/%s", card, name); return b[k]; }
 void plat_download_start(void)
 {

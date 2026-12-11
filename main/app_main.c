@@ -8,6 +8,8 @@
 #include <string.h>
 #include <sys/stat.h>
 #include "esp_log.h"
+#include "esp_heap_caps.h"
+#include <unistd.h>
 #include "esp_timer.h"
 #include "esp_vfs_fat.h"
 #include "sdmmc_cmd.h"
@@ -67,6 +69,29 @@ bool plat_card_ok(void)
         if (s_card) sdlog_card_ready(DIR);
     }
     return s_card;
+}
+
+// Card writes go through 4 kB of internal, DMA-capable RAM. On the first hardware run, almost every 32 kB piece
+// written straight from PSRAM read back different (from +0x600, the pattern MultiDeck saw), while the same
+// data written a second time was right: the card's DMA took the PSRAM data before it was all there.
+int plat_write(int fd, const void *buf, int n)
+{
+    static uint8_t *bounce;
+    static SemaphoreHandle_t mx;
+    if (!mx) mx = xSemaphoreCreateMutex();
+    if (!bounce) bounce = heap_caps_malloc(4096, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+    if (!bounce || !mx) return write(fd, buf, n) == n ? n : -1;
+    xSemaphoreTake(mx, portMAX_DELAY);
+    const uint8_t *p = buf;
+    int done = 0;
+    while (done < n) {
+        int k = n - done > 4096 ? 4096 : n - done;
+        memcpy(bounce, p + done, k);
+        if (write(fd, bounce, k) != k) { done = -1; break; }
+        done += k;
+    }
+    xSemaphoreGive(mx);
+    return done;
 }
 
 void plat_autosave(void)

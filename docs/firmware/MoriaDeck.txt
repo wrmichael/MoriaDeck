@@ -1,2 +1,2 @@
-MoriaDeck 1.0.2
+MoriaDeck 1.0.3
 A Moria-style 3D dungeon crawler by AC9HP. Friends join from a web browser.
