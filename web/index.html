@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>MoriaDeck</title>
+<style>
+:root { --bg:#0d1317; --pan:#151e25; --pan2:#1c2831; --line:#2a3944; --txt:#dce5ea; --dim:#8498a5; --gold:#d4af5a; --red:#ff5b5b; --green:#3fcf8e; --blue:#5a9cff; --amb:#f6b93b; }
+* { box-sizing:border-box; }
+html,body { margin:0; background:var(--bg); color:var(--txt); font:15px/1.35 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+button { font:inherit; color:var(--txt); background:var(--pan2); border:1px solid var(--line); border-radius:8px; padding:8px 12px; cursor:pointer; touch-action:manipulation; }
+button:hover { border-color:var(--blue); }
+button.gold { color:var(--gold); border-color:var(--gold); background:#3a3018; }
+button.red { border-color:var(--red); background:#4a1c1c; }
+button.sel { border-color:var(--blue); background:#2c465a; }
+button:disabled { opacity:.4; cursor:default; }
+input,select { font:inherit; color:var(--txt); background:#0a0f12; border:1px solid var(--line); border-radius:6px; padding:7px; }
+h1 { font-weight:800; letter-spacing:4px; color:var(--gold); margin:0; text-shadow:0 2px 0 #5a3c08, 0 0 18px rgba(212,175,90,.35); }
+.wrap { max-width:1180px; margin:0 auto; padding:10px; }
+.top { display:flex; align-items:center; gap:14px; flex-wrap:wrap; margin-bottom:8px; }
+.top .sp { flex:1; }
+.panel { background:var(--pan); border:1px solid var(--line); border-radius:10px; padding:10px; }
+.game { display:grid; grid-template-columns: minmax(0,1fr) 330px; gap:10px; }
+@media (max-width:900px) { .game { grid-template-columns: 1fr; } }
+#view { width:100%; aspect-ratio:640/400; image-rendering:pixelated; background:#000; border-radius:8px; border:1px solid var(--line); display:block; touch-action:none; }
+.pad { display:grid; grid-template-columns:repeat(3,64px); gap:5px; }
+.pad button { height:50px; font-size:20px; padding:0; }
+.acts { display:grid; grid-template-columns:repeat(5,1fr); gap:5px; flex:1; min-width:300px; }
+.acts button { height:50px; }
+.controls { display:flex; gap:10px; margin-top:8px; flex-wrap:wrap; }
+#msgs { height:84px; overflow:auto; font-size:14px; margin-top:8px; color:var(--dim); }
+#msgs div:last-child { color:var(--txt); }
+.bar { position:relative; height:22px; background:#10161a; border-radius:5px; margin:4px 0; overflow:hidden; }
+.bar i { position:absolute; left:0; top:0; bottom:0; border-radius:5px; }
+.bar span { position:relative; padding-left:8px; font-size:13px; line-height:22px; }
+.stats { display:grid; grid-template-columns:repeat(3,1fr); font-size:14px; margin:6px 0; }
+.small { font-size:13px; color:var(--dim); }
+#mini { width:100%; aspect-ratio:1; image-rendering:pixelated; background:#0a0f12; border-radius:8px; margin-top:8px; }
+.overlay { position:fixed; inset:0; background:rgba(0,0,0,.72); display:none; align-items:center; justify-content:center; z-index:9; }
+.overlay.on { display:flex; }
+.dialog { background:var(--pan); border:1px solid var(--line); border-radius:12px; padding:16px; width:min(720px,96vw); max-height:92vh; overflow:auto; }
+.dialog h2 { margin:0 0 10px; color:var(--gold); font-size:20px; }
+.list button { display:flex; width:100%; justify-content:space-between; text-align:left; margin:3px 0; padding:7px 10px; background:#121a20; }
+.list button.sel { background:#2c465a; }
+.row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px; }
+.grid4 { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; }
+.grid3 { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; }
+.err { color:var(--red); }
+.party { font-size:13px; color:var(--blue); }
+a { color:var(--gold); }
+.tomb { text-align:center; padding:30px; }
+.tomb .stone { margin:0 auto; width:300px; background:linear-gradient(#9a9aa0,#6a6a70); color:#202024; border-radius:150px 150px 8px 8px; padding:40px 20px 30px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <h1>MORIA</h1>
+    <div class="small">MoriaDeck by AC9HP &nbsp;·&nbsp; <span id="where"></span></div>
+    <div class="sp"></div>
+    <button onclick="showTools()">Tools</button>
+  </div>
+
+  <!-- joining -->
+  <div id="join" class="panel" style="display:none">
+    <h2 style="color:var(--gold);margin-top:0">Join the party</h2>
+    <div id="joinInfo" class="small"></div>
+    <div class="row"><label>Name <input id="jname" maxlength="15" value="Wanderer"></label></div>
+    <p class="small">Race</p><div id="jrace" class="grid4"></div>
+    <p class="small">Class</p><div id="jcls" class="grid3"></div>
+    <div class="row">
+      <button class="gold" onclick="joinNew()">Join the game</button>
+      <label class="small"><button onclick="document.getElementById('impfile').click()">Bring a character file…</button></label>
+      <input type="file" id="impfile" accept=".json,application/json" style="display:none" onchange="importChar(this)">
+    </div>
+    <p id="joinErr" class="err"></p>
+  </div>
+
+  <!-- the game -->
+  <div id="game" class="game" style="display:none">
+    <div>
+      <canvas id="view" width="640" height="400"></canvas>
+      <div id="msgs" class="panel"></div>
+      <div class="controls">
+        <div class="pad">
+          <button onclick="act('turnl')" title="Q / left arrow">⟲</button>
+          <button onclick="act('fwd')" title="W / up arrow">▲</button>
+          <button onclick="act('turnr')" title="E / right arrow">⟳</button>
+          <button onclick="act('sleft')" title="A">◀</button>
+          <button onclick="act('back')" title="S / down arrow">▼</button>
+          <button onclick="act('sright')" title="D">▶</button>
+        </div>
+        <div class="acts">
+          <button id="bStairs" onclick="act('stairs')" title="&gt;">Stairs</button>
+          <button onclick="act('rest')" title="R">Rest</button>
+          <button onclick="act('dig')" title="T">Dig</button>
+          <button id="bCast" onclick="openSpells()" title="C">Cast</button>
+          <button onclick="act('search')" title="F">Search</button>
+          <button onclick="openBag(0)" title="I">Bag</button>
+          <button onclick="openBag(10)" title="Q">Quaff</button>
+          <button onclick="openBag(11)" title="Z">Read</button>
+          <button onclick="openMap()" title="M">Map</button>
+          <button onclick="showTools()">Tools</button>
+        </div>
+      </div>
+    </div>
+    <div class="panel">
+      <div style="font-weight:800;color:var(--gold);font-size:18px" id="pname"></div>
+      <div class="small" id="pdesc"></div>
+      <div class="bar"><i id="hpb" style="background:#2e9a5a"></i><span id="hpt"></span></div>
+      <div class="bar" id="mpbar"><i id="mpb" style="background:#3a6ac0"></i><span id="mpt"></span></div>
+      <div class="small" id="xpt"></div>
+      <div class="stats" id="stats"></div>
+      <div id="misc" style="font-size:14px"></div>
+      <div id="status" style="color:var(--amb);font-size:13px;min-height:18px"></div>
+      <div id="party" class="party"></div>
+      <canvas id="mini" width="256" height="256" onclick="openMap()"></canvas>
+    </div>
+  </div>
+
+  <div id="dead" style="display:none" class="tomb">
+    <div class="stone"><div style="font-size:30px;font-weight:800;letter-spacing:6px">R I P</div><div id="deadText" style="margin-top:14px"></div></div>
+    <div class="row" style="justify-content:center"><button class="gold" onclick="newAfterDeath()">New character</button></div>
+  </div>
+</div>
+
+<div id="ov" class="overlay" onclick="if(event.target===this)closeOv()"><div class="dialog" id="dlg"></div></div>
+
+<script>
+"use strict";
+// MoriaDeck web client: joins the board's game as another member of the party and draws its own 3D view.
+// The board decides everything (game/webapi.c); this page shows it and sends moves.
+const $ = id => document.getElementById(id);
+let D = null, ST = null, pid = -1, tok = 0, mv = 0, ms = 0, lastLv = -1;
+let map = null, flags = null, msgLog = [], polling = false, busy = false;
+let anim = { x:0, y:0, dir:0, px:0, py:0, pdir:0, t:0 }, monAnim = {};
+let bagFilter = 0, bagTab = 0, bagSel = -1, shopTab = 0, joinRace = 0, joinCls = 0;
+const MAP_W = 64, MAP_H = 64;
+const T = { FLOOR:0, GRANITE:1, MAGMA:2, QUARTZ:3, MAGMA_T:4, QUARTZ_T:5, DOOR:6, OPEN:7, DN:8, UP:9, RUBBLE:10, PERM:11, SHOP1:12, HOUSE:21, GRASS:18, ROAD:19, TREE:20 };
+const IC = { WEAPON:1, BODY:2, SHIELD:3, HELM:4, GLOVES:5, BOOTS:6, CLOAK:7, LIGHT:8, RING:9, POTION:10, SCROLL:11, FOOD:12, FLASK:13, WAND:14, GOLD:15, DIGGER:16 };
+
+tok = parseInt(localStorage.getItem('moriadeck_tok') || '0');
+if (!tok) { tok = 1 + Math.floor(Math.random() * 2e9); localStorage.setItem('moriadeck_tok', tok); }
+
+async function api(path, opts) {
+  const r = await fetch(path, Object.assign({ cache:'no-store' }, opts || {}));
+  let j = null;
+  try { j = await r.json(); } catch (e) { j = { error:'bad reply' }; }
+  if (!r.ok && !j.error) j.error = 'HTTP ' + r.status;
+  return j;
+}
+const q = () => `pid=${pid}&tok=${tok}`;
+
+// ---------------- asset pack: textures and sprites ----------------
+let TEX = [], SPR = [], havePak = false;
+function c565(c) { const r = (c >> 11) << 3, g = ((c >> 5) & 63) << 2, b = (c & 31) << 3; return [r | r >> 5, g | g >> 6, b | b >> 5]; }
+async function loadPak() {
+  try {
+    const r = await fetch('assets/moria.pak');
+    if (!r.ok) return;
+    const buf = await r.arrayBuffer(), dv = new DataView(buf);
+    if (dv.getUint32(0, true) !== 0x4B41504D) return;
+    const n = dv.getUint32(8, true), dec = new TextDecoder();
+    for (let i = 0; i < n; i++) {
+      const o = 28 + i * 32;
+      const name = dec.decode(new Uint8Array(buf, o, 24)).replace(/\0.*$/, '');
+      const off = dv.getUint32(o + 24, true), size = dv.getUint32(o + 28, true);
+      const m = name.match(/^(tex|spr)(\d+)$/);
+      if (!m) continue;
+      const px = new Uint16Array(buf.slice(off, off + size));
+      const out = new Uint32Array(px.length);
+      for (let k = 0; k < px.length; k++) {
+        if (m[1] === 'spr' && px[k] === 0xF81F) { out[k] = 0; continue; }
+        const [R, G, B] = c565(px[k]);
+        out[k] = 0xFF000000 | (B << 16) | (G << 8) | R;
+      }
+      (m[1] === 'tex' ? TEX : SPR)[+m[2]] = out;
+    }
+    havePak = true;
+  } catch (e) { }
+}
+
+// ---------------- 3D view ----------------
+const cv = $('view'), cx = cv.getContext('2d'), VW = 640, VH = 400;
+const img = cx.createImageData(VW, VH), PX = new Uint32Array(img.data.buffer), zbuf = new Float32Array(VW);
+const FLAT = [0x6e6964,0x783c28,0xc8c8d2,0x965a28,0xdcd2a0,0x785028,0x46464b,0x645a50,0x967850,0x967850,0x967850,0x967850,0x967850,0x967850,0xaa9678,0x286e28,0x504e4a,0x32302e,0x3c8232,0x8c785a,0x1e1e1e,0x969696,0xa02828,0x5f5a54];
+function isWall(t) { return !(t === 0 || t === 7 || t === 8 || t === 9 || t === 18 || t === 19); }
+function wallTex(t) {
+  if (t >= 12 && t <= 17) return 8 + (t - 12);
+  return ({1:0,2:1,3:2,4:3,5:4,6:5,10:7,11: ST && ST.depth === 0 ? 14 : 6,20:15,21:14})[t] ?? 0;
+}
+function floorTex(x, y) {
+  const t = map[y * MAP_W + x], f = flags[y * MAP_W + x];
+  if (t === 8) return 20; if (t === 9) return 21; if (t === 18) return 18; if (t === 19) return 19;
+  if ((f & 12) === 12) return 22;
+  return (f & 16) ? 23 : 16;
+}
+function texel(tx, u, v) {
+  const t = TEX[tx];
+  if (t) return t[(u & 63) * 64 + (v & 63)];
+  const c = FLAT[tx] || 0x808080, k = ((u ^ v) & 8) ? 1 : 0.85;
+  return 0xFF000000 | (((c & 255) * k) << 16) | ((((c >> 8) & 255) * k) << 8) | (((c >> 16) & 255) * k);
+}
+function shade(c, b, warm) {
+  if (b <= 0) return 0xFF000000;
+  let r = (c & 255) * b, g = ((c >> 8) & 255) * b, bl = ((c >> 16) & 255) * b;
+  if (warm) { g *= 0.86; bl *= 0.63; }
+  return 0xFF000000 | (Math.min(255, bl) << 16) | (Math.min(255, g) << 8) | Math.min(255, r);
+}
+let lights = [], town = false;
+function lightAt(fx, fy, cx_, cy_, d) {
+  if (town) return [1 - Math.min(0.3, d * 0.012), 0];
+  let best = 0, warm = 0;
+  if (cx_ >= 0 && cy_ >= 0 && cx_ < MAP_W && cy_ < MAP_H && (flags[cy_ * MAP_W + cx_] & 1)) best = Math.max(0.35, 1 - d / 22);
+  for (const L of lights) {
+    const dx = fx - L.x, dy = fy - L.y, v = 1 - (dx * dx + dy * dy) / L.r2;
+    if (v > best) { best = v; warm = 1; }
+  }
+  return [best, warm];
+}
+const DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0];
+function draw3d(now) {
+  if (!ST || !map) return;
+  const you = ST.you;
+  let t = Math.min(1, (now - anim.t) / 170); t = t * t * (3 - 2 * t);
+  const px = anim.px + (anim.x - anim.px) * t + 0.5, py = anim.py + (anim.y - anim.py) * t + 0.5;
+  let a0 = Math.atan2(DY[anim.pdir], DX[anim.pdir]), a1 = Math.atan2(DY[anim.dir], DX[anim.dir]), da = a1 - a0;
+  while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
+  const ang = a0 + da * t, dirx = Math.cos(ang), diry = Math.sin(ang), plx = -diry * 0.66, ply = dirx * 0.66;
+  town = ST.depth === 0;
+  lights = [];
+  for (const m of ST.party) {
+    if (m[9] || !m[10]) continue;
+    const me = m[0] === pid, r = m[10] + 1.2;
+    lights.push({ x: me ? px : m[1] + 0.5, y: me ? py : m[2] + 0.5, r2: r * r });
+  }
+  if (!lights.length) lights.push({ x:px, y:py, r2:2.56 });
+  const half = VH >> 1, posz = 0.5 * VH;
+  if (ST.you.status.includes('Blind')) { PX.fill(0xFF000000); cx.putImageData(img, 0, 0); cx.fillStyle = '#8498a5'; cx.font = '20px sans-serif'; cx.textAlign = 'center'; cx.fillText("You can't see!", VW / 2, half); return; }
+  const rx0 = dirx - plx, ry0 = diry - ply, rx1 = dirx + plx, ry1 = diry + ply;
+  for (let y = half + 1; y < VH; y++) {
+    const rowd = posz / (y - half), stx = rowd * (rx1 - rx0) / VW, sty = rowd * (ry1 - ry0) / VW;
+    let fx = px + rowd * rx0, fy = py + rowd * ry0;
+    const fo = y * VW, co = (VH - 1 - y) * VW;
+    for (let x = 0; x < VW; x++, fx += stx, fy += sty) {
+      const cx_ = fx | 0, cy_ = fy | 0;
+      if (cx_ < 0 || cy_ < 0 || cx_ >= MAP_W || cy_ >= MAP_H) { PX[fo + x] = 0xFF000000; if (!town) PX[co + x] = 0xFF000000; continue; }
+      const u = ((fx - cx_) * 64) | 0, v = ((fy - cy_) * 64) | 0;
+      const [b, w] = lightAt(fx, fy, cx_, cy_, rowd);
+      PX[fo + x] = b > 0 ? shade(texel(floorTex(cx_, cy_), u, v), b, w) : 0xFF000000;
+      if (!town) PX[co + x] = b > 0 ? shade(texel(17, u, v), b * 0.75, w) : 0xFF000000;
+    }
+  }
+  if (town) for (let y = 0; y <= half; y++) {
+    const k = y / half, r = 70 + 120 * k, g = 120 + 95 * k, b = 200 + 40 * k, c = 0xFF000000 | (b << 16) | (g << 8) | r;
+    PX.fill(c, y * VW, (y + 1) * VW);
+  }
+  for (let x = 0; x < VW; x++) {
+    const cam = 2 * x / VW - 1, rdx = dirx + plx * cam, rdy = diry + ply * cam;
+    let mx = px | 0, my = py | 0;
+    const ddx = rdx === 0 ? 1e30 : Math.abs(1 / rdx), ddy = rdy === 0 ? 1e30 : Math.abs(1 / rdy);
+    let stepx, stepy, sdx, sdy, side = 0, hit = 0, tile = 0;
+    if (rdx < 0) { stepx = -1; sdx = (px - mx) * ddx; } else { stepx = 1; sdx = (mx + 1 - px) * ddx; }
+    if (rdy < 0) { stepy = -1; sdy = (py - my) * ddy; } else { stepy = 1; sdy = (my + 1 - py) * ddy; }
+    for (let g = 0; g < 96; g++) {
+      if (sdx < sdy) { sdx += ddx; mx += stepx; side = 0; } else { sdy += ddy; my += stepy; side = 1; }
+      if (mx < 0 || my < 0 || mx >= MAP_W || my >= MAP_H) break;
+      tile = map[my * MAP_W + mx];
+      if (isWall(tile)) { hit = 1; break; }
+    }
+    let pd = hit ? (side === 0 ? sdx - ddx : sdy - ddy) : 1e9;
+    if (pd < 0.05) pd = 0.05;
+    zbuf[x] = pd;
+    if (!hit) continue;
+    let wx = side === 0 ? py + pd * rdy : px + pd * rdx; wx -= Math.floor(wx);
+    let u = (wx * 64) | 0;
+    if ((side === 0 && rdx < 0) || (side === 1 && rdy > 0)) u = 63 - u;
+    const lh = (VH / pd) | 0, y0 = half - (lh >> 1), ys = Math.max(0, y0), ye = Math.min(VH, y0 + lh);
+    const hx = px + rdx * pd, hy = py + rdy * pd, fcx = side === 0 ? mx - stepx : mx, fcy = side === 1 ? my - stepy : my;
+    let [b, w] = lightAt(hx, hy, fcx, fcy, pd);
+    if (flags[my * MAP_W + mx] & 1) { const [b2, w2] = lightAt(hx, hy, mx, my, pd); if (b2 > b) { b = b2; w = w2; } }
+    if (side === 1) b *= 0.78;
+    const tx = wallTex(tile), step = 64 / lh;
+    let tp = (ys - y0) * step;
+    for (let y = ys; y < ye; y++, tp += step) PX[y * VW + x] = shade(texel(tx, u, tp | 0), b, w);
+  }
+  // billboards
+  const bills = [];
+  const ts = Math.min(1, (now - anim.t) / 170);
+  for (const m of ST.mons) {
+    if (m[7] === 2) continue;                      // only detected: map only
+    bills.push({ x: m[3] + (m[1] - m[3]) * ts + 0.5, y: m[4] + (m[2] - m[4]) * ts + 0.5, spr: D.mon[m[5]][1], sc: (D.mon[m[5]][2] & 0x240) ? 1.15 : 0.95, flash: m[7] === 1 });
+  }
+  for (const it of ST.items) bills.push({ x: it[0] + 0.5, y: it[1] + 0.5, spr: D.items[it[2]][2], sc: 0.42 });
+  for (const m of ST.party) if (m[0] !== pid && !m[9]) bills.push({ x: m[3] + (m[1] - m[3]) * ts + 0.5, y: m[4] + (m[2] - m[4]) * ts + 0.5, spr: D.classes[m[6]][2], sc: 0.9, friend: 1 });
+  for (const b of bills) b.d = (b.x - px) ** 2 + (b.y - py) ** 2;
+  bills.sort((a, b) => b.d - a.d);
+  const inv = 1 / (plx * diry - dirx * ply), SS = D.spr_size;
+  for (const b of bills) {
+    const sx = b.x - px, sy = b.y - py, tx = inv * (diry * sx - dirx * sy), ty = inv * (-ply * sx + plx * sy);
+    if (ty < 0.2) continue;
+    const scx = (VW / 2 * (1 + tx / ty)) | 0, full = (VH / ty) | 0, h = (full * b.sc) | 0, w = h, floorY = half + (full >> 1), top = floorY - h, left = scx - (w >> 1);
+    if (left > VW || left + w < 0 || h <= 0) continue;
+    let [br, wm] = lightAt(b.x, b.y, b.x | 0, b.y | 0, Math.sqrt(b.d)); br = Math.max(br, 0.25);
+    const spr = SPR[b.spr], step = SS / w;
+    for (let x = Math.max(0, left); x < left + w && x < VW; x++) {
+      if (ty >= zbuf[x]) continue;
+      const u = ((x - left) * step) | 0;
+      for (let y = Math.max(0, top), v = (Math.max(0, top) - top) * step; y < floorY && y < VH; y++, v += step) {
+        let c;
+        if (spr) { c = spr[(v | 0) * SS + u]; if (!c) continue; }
+        else { const dx = u - SS / 2, dy = (v | 0) - SS * 2 / 3; if (dx * dx + dy * dy > (SS / 3) ** 2) continue; c = b.friend ? 0xFFFF9C5A : 0xFF5B5BFF; }
+        c = shade(c, br, wm);
+        if (b.flash) c = 0xFFFFFFFF;
+        PX[y * VW + x] = c;
+      }
+    }
+  }
+  cx.putImageData(img, 0, 0);
+  if (you.hurt < 220) { cx.fillStyle = `rgba(255,60,60,${0.35 * (1 - you.hurt / 220)})`; cx.fillRect(0, 0, VW, VH); }
+  cx.fillStyle = 'rgba(16,22,26,.85)'; cx.fillRect(VW - 44, 8, 36, 30);
+  cx.fillStyle = '#d4af5a'; cx.font = 'bold 20px sans-serif'; cx.textAlign = 'center'; cx.fillText('NESW'[anim.dir], VW - 26, 30);
+}
+
+// ---------------- minimap ----------------
+function drawMap(canvas, cell) {
+  const g = canvas.getContext('2d');
+  canvas.width = MAP_W * cell; canvas.height = MAP_H * cell;
+  g.fillStyle = '#0a0f12'; g.fillRect(0, 0, canvas.width, canvas.height);
+  if (!map) return;
+  for (let y = 0; y < MAP_H; y++) for (let x = 0; x < MAP_W; x++) {
+    const f = flags[y * MAP_W + x]; if (!(f & 2)) continue;
+    const t = map[y * MAP_W + x];
+    g.fillStyle = (t === 0 || t === 7) ? '#2e3438' : t === 18 ? '#244822' : t === 19 ? '#5a4c3a' : (t === 8 || t === 9) ? '#f6b93b' : t === 6 ? '#9a602a' :
+      (t >= 12 && t <= 17) ? '#d4af5a' : (t === 4 || t === 5) ? '#c09a30' : t === 2 ? '#6a3022' : t === 3 ? '#9a9aa4' : t === 20 ? '#1a6a1a' : t === 10 ? '#6a6050' : '#5c5c60';
+    if ((f & 12) === 12) g.fillStyle = '#ff5b5b';
+    g.fillRect(x * cell, y * cell, cell, cell);
+  }
+  g.fillStyle = '#d4af5a'; for (const it of ST.items) g.fillRect(it[0] * cell + cell / 4, it[1] * cell + cell / 4, cell / 2, cell / 2);
+  g.fillStyle = '#ff5b5b'; for (const m of ST.mons) g.fillRect(m[1] * cell, m[2] * cell, cell, cell);
+  for (const m of ST.party) { if (m[9]) continue; g.fillStyle = m[0] === pid ? '#ffffff' : '#5a9cff'; g.fillRect(m[1] * cell - 1, m[2] * cell - 1, cell + 2, cell + 2); }
+}
+
+// ---------------- panels ----------------
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' })[c]); }
+function updatePanels() {
+  const y = ST.you;
+  $('pname').textContent = y.name;
+  $('pdesc').textContent = `Level ${y.lvl} ${D.races[y.race]} ${D.classes[y.cls][0]}`;
+  $('hpb').style.width = Math.max(0, 100 * y.hp / y.mhp) + '%'; $('hpb').style.background = y.hp < y.mhp / 4 ? '#ff5b5b' : '#2e9a5a';
+  $('hpt').textContent = `HP ${y.hp} / ${y.mhp}`;
+  $('mpbar').style.display = y.mmp ? '' : 'none';
+  $('mpb').style.width = (y.mmp ? 100 * y.mp / y.mmp : 0) + '%'; $('mpt').textContent = `MP ${y.mp} / ${y.mmp}`;
+  $('xpt').textContent = `EXP ${y.exp} / ${y.need}`;
+  $('stats').innerHTML = D.stats.map((n, i) => `<div>${n} ${y.stat[i]}</div>`).join('') + `<div>AC ${y.ac}</div>`;
+  $('misc').innerHTML = `<span style="color:var(--gold)">Gold ${y.gold}</span> &nbsp; ${ST.depth ? ST.depth * 50 + ' ft (level ' + ST.depth + ')' : 'Town'}<br>Light ${y.light ? y.lightfuel : 'none!'} &nbsp; <span class="small">${y.food < 0 ? 'Weak' : y.food < 500 ? 'Hungry' : 'Fed'}</span>`;
+  $('status').textContent = y.status.join(' ');
+  $('party').innerHTML = ST.party.filter(m => m[0] !== pid).map(m => `${esc(m[7])} (${D.classes[m[6]][0]}) ${m[9] ? 'dead' : m[8] + '%'}${m[0] === 0 ? ' · on the board' : ''}`).join('<br>');
+  const tile = map ? map[y.y * MAP_W + y.x] : 0;
+  $('bStairs').disabled = !(tile === 8 || tile === 9);
+  $('bStairs').textContent = tile === 9 ? 'Up' : 'Stairs';
+  $('bCast').disabled = !(D.classes[y.cls][1] && y.mmp);
+  drawMap($('mini'), 4);
+  $('where').textContent = ST.depth ? `${ST.depth * 50} ft` : 'the town';
+}
+function addMsgs(list) {
+  for (const m of list) msgLog.push(m);
+  if (msgLog.length > 60) msgLog = msgLog.slice(-60);
+  $('msgs').innerHTML = msgLog.map(m => `<div>${esc(m)}</div>`).join('');
+  $('msgs').scrollTop = 1e6;
+}
+
+// ---------------- polling ----------------
+async function poll() {
+  if (polling) return; polling = true;
+  try {
+    const s = await api(`api/state?${q()}&mv=${mv}&ms=${ms}`);
+    if (s.error) { if (s.error === 'not joined' || s.error === 'left') { pid = -1; showJoin(); } return; }
+    if (s.map) { map = Uint8Array.from(s.map, c => c.charCodeAt(0) - 48); flags = Uint8Array.from(s.flags, c => c.charCodeAt(0) - 48); mv = s.mv; }
+    if (!ST || s.you.x !== ST.you.x || s.you.y !== ST.you.y || s.you.dir !== ST.you.dir || s.lv !== lastLv) {
+      const now = performance.now();
+      if (ST && s.lv === lastLv) { anim.px = ST.you.x; anim.py = ST.you.y; anim.pdir = ST.you.dir; }
+      else { anim.px = s.you.x; anim.py = s.you.y; anim.pdir = s.you.dir; }
+      anim.x = s.you.x; anim.y = s.you.y; anim.dir = s.you.dir; anim.t = now; lastLv = s.lv;
+    }
+    ms = s.mseq;
+    addMsgs(s.msgs);
+    ST = s;
+    if (s.you.dead) { showDead(); return; }
+    $('dead').style.display = 'none'; $('game').style.display = ''; $('join').style.display = 'none';
+    updatePanels();
+    if (s.you.shop >= 0 && !$('ov').classList.contains('on')) openShop();
+    if (s.you.shop < 0 && curOv === 'shop') closeOv();
+    if (curOv && curOv !== 'tools' && curOv !== 'wifi') renderOv();
+  } finally { polling = false; }
+}
+function frame(now) { if (ST && !ST.you.dead) draw3d(now); requestAnimationFrame(frame); }
+
+async function act(a, n) {
+  if (pid < 0) return;
+  await api(`api/act?${q()}&a=${a}&n=${n || 0}`);
+  poll();
+}
+
+// ---------------- join ----------------
+function showJoin(info) {
+  $('game').style.display = 'none'; $('dead').style.display = 'none'; $('join').style.display = '';
+  $('jrace').innerHTML = D.races.map((r, i) => `<button class="${i === joinRace ? 'sel' : ''}" onclick="joinRace=${i};showJoin()">${r}</button>`).join('');
+  $('jcls').innerHTML = D.classes.map((c, i) => `<button class="${i === joinCls ? 'sel' : ''}" onclick="joinCls=${i};showJoin()">${c[0]}</button>`).join('');
+  if (info) $('joinInfo').innerHTML = info.running ? `${info.players.filter(p => p.present).map(p => esc(p.name)).join(', ')} ${info.players.length ? 'are' : 'is'} in the mines. Join them!` : 'No game is running on the board yet. Start one on the touch screen, then come back.';
+}
+async function tryResume() {
+  const j = await api(`api/join?tok=${tok}`);
+  if (j.pid !== undefined) { pid = j.pid; mv = 0; ms = 0; return true; }
+  return false;
+}
+async function joinNew() {
+  $('joinErr').textContent = '';
+  const name = $('jname').value.trim() || 'Wanderer';
+  localStorage.setItem('moriadeck_name', name);
+  const j = await api(`api/join?tok=${tok}&name=${encodeURIComponent(name)}&race=${joinRace}&cls=${joinCls}`);
+  if (j.error) { $('joinErr').textContent = j.error; return; }
+  pid = j.pid; mv = 0; ms = 0; msgLog = [];
+  poll();
+}
+async function importChar(input) {
+  const f = input.files[0]; if (!f) return;
+  const j = await api(`api/import?tok=${tok}`, { method:'POST', body: await f.text() });
+  input.value = '';
+  if (j.error) { $('joinErr').textContent = j.error; closeOv(); return; }
+  pid = j.pid; mv = 0; ms = 0; msgLog = [];
+  closeOv(); poll();
+}
+function showDead() {
+  $('game').style.display = 'none'; $('dead').style.display = '';
+  const y = ST.you;
+  $('deadText').innerHTML = `<b>${esc(y.name)}</b><br>the ${D.races[y.race]} ${D.classes[y.cls][0]}<br>Level ${y.lvl}, ${y.gold} gold<br>killed on level ${ST.depth}<br>by ${esc(y.killed_by)}`;
+}
+function newAfterDeath() { pid = -1; showJoin(); }
+
+// ---------------- dialogs ----------------
+let curOv = null;
+function openOv(kind) { curOv = kind; $('ov').classList.add('on'); renderOv(); }
+function closeOv() { if (curOv === 'shop' && ST && ST.you.shop >= 0) act('leave'); curOv = null; $('ov').classList.remove('on'); }
+function openBag(f) { bagFilter = f; bagTab = 0; bagSel = -1; openOv('bag'); }
+function openShop() { shopTab = 0; openOv('shop'); }
+function openSpells() { openOv('spells'); }
+function openMap() { openOv('map'); }
+function showTools() { openOv('tools'); }
+function verb(c) { return c === IC.POTION ? 'Quaff' : c === IC.SCROLL ? 'Read' : c === IC.FOOD ? 'Eat' : c === IC.WAND ? 'Aim' : c === IC.FLASK ? 'Fill lamp' : (c === IC.WEAPON || c === IC.DIGGER) ? 'Wield' : 'Wear'; }
+function renderOv() {
+  const d = $('dlg'), y = ST && ST.you;
+  if (curOv === 'bag') {
+    let h = `<h2>${bagFilter === 10 ? 'Quaff a potion' : bagFilter === 11 ? 'Read a scroll' : 'Your bag'}</h2>`;
+    if (!bagFilter) h += `<div class="row"><button class="${bagTab === 0 ? 'sel' : ''}" onclick="bagTab=0;bagSel=-1;renderOv()">Carried</button><button class="${bagTab === 1 ? 'sel' : ''}" onclick="bagTab=1;bagSel=-1;renderOv()">Worn</button></div>`;
+    h += '<div class="list">';
+    if (bagTab === 0) {
+      y.inv.forEach((it, i) => { if (bagFilter && it[3] !== bagFilter) return; h += `<button class="${bagSel === i ? 'sel' : ''}" onclick="bagSel=${i};renderOv()"><span>${esc(it[2])}</span></button>`; });
+      if (!y.inv.length) h += '<p class="small">Empty.</p>';
+    } else {
+      const slots = ['Weapon','Body','Shield','Head','Hands','Feet','Cloak','Light','Ring'];
+      y.eq.forEach((it, i) => { h += `<button class="${bagSel === i ? 'sel' : ''}" onclick="bagSel=${i};renderOv()"><span class="small">${slots[i]}</span><span>${it ? esc(it[2]) : '-'}</span></button>`; });
+    }
+    h += '</div><div class="row">';
+    if (bagTab === 0 && bagSel >= 0 && y.inv[bagSel]) {
+      const it = y.inv[bagSel];
+      h += `<button class="gold" onclick="act('use',${bagSel});closeOv()">${verb(it[3])}</button><button onclick="act('drop',${bagSel});closeOv()">Drop</button>`;
+      if (y.shop >= 0) h += `<button onclick="act('sell',${bagSel})">Sell for ${it[4]}</button>`;
+    }
+    if (bagTab === 1 && bagSel >= 0 && y.eq[bagSel]) h += `<button class="gold" onclick="act('takeoff',${bagSel});bagSel=-1">Take off</button>`;
+    h += `<span style="flex:1"></span><button onclick="${y.shop >= 0 ? "openShop()" : "closeOv()"}">Close</button></div>`;
+    d.innerHTML = h;
+  } else if (curOv === 'shop') {
+    if (y.shop < 0) { closeOv(); return; }
+    let h = `<h2>${D.shops[y.shop]}</h2><div class="small">You have ${y.gold} gold</div><div class="row"><button class="${shopTab === 0 ? 'sel' : ''}" onclick="shopTab=0;renderOv()">Buy</button><button class="${shopTab === 1 ? 'sel' : ''}" onclick="shopTab=1;renderOv()">Sell</button></div><div class="list">`;
+    if (shopTab === 0) (ST.shopitems || []).forEach((it, i) => { h += `<button onclick="act('buy',${i})"><span>${esc(it[1])}</span><span style="color:var(--gold)">${it[2]}</span></button>`; });
+    else y.inv.forEach((it, i) => { h += `<button onclick="act('sell',${i})"><span>${esc(it[2])}</span><span style="color:var(--gold)">${it[4]}</span></button>`; });
+    h += `</div><p class="small">${shopTab === 0 ? 'Tap to buy one.' : 'Tap to sell one. Shops buy only their own kind of goods.'}</p><div class="row"><button onclick="openBag(0)">Bag</button><span style="flex:1"></span><button class="gold" onclick="closeOv()">Leave</button></div>`;
+    d.innerHTML = h;
+  } else if (curOv === 'spells') {
+    const magic = D.classes[y.cls][1];
+    let h = `<h2>${magic === 2 ? 'Pray' : 'Cast a spell'}</h2><div class="small">Mana ${y.mp} / ${y.mmp} · bolts fly the way you face</div><div class="list">`;
+    D.spells.forEach((s, i) => {
+      if (s[1] !== magic || s[3][y.cls] > 50) return;
+      const known = s[3][y.cls] <= y.lvl, can = known && y.mp >= s[2];
+      h += `<button ${can ? '' : 'disabled'} onclick="act('cast',${i});closeOv()"><span>${s[0]}</span><span class="small">${known ? s[2] + ' mana' : 'level ' + s[3][y.cls]}</span></button>`;
+    });
+    d.innerHTML = h + '</div><div class="row"><span style="flex:1"></span><button onclick="closeOv()">Close</button></div>';
+  } else if (curOv === 'map') {
+    d.innerHTML = `<h2>${ST.depth ? 'The mines, ' + ST.depth * 50 + ' ft' : 'The town'}</h2><canvas id="bigmap" style="width:100%;image-rendering:pixelated"></canvas><div class="row"><span class="small">white: you · blue: party · red: monsters · gold: things and shops · amber: stairs</span><span style="flex:1"></span><button onclick="closeOv()">Close</button></div>`;
+    drawMap($('bigmap'), 9);
+  } else if (curOv === 'tools') {
+    const single = ST ? ST.party.filter(m => m[0] !== 0 && !m[9]).length === 0 : true;
+    d.innerHTML = `<h2>Tools</h2>
+      <p><b>Your character</b><br><span class="small">A character file can be brought into another MoriaDeck game (on another board) from its join page.</span></p>
+      <div class="row">${pid > 0 ? `<button onclick="download('api/char?${q()}')">Download my character</button>` : ''}<button onclick="download('api/char?pid=0')">Download the board player's character</button>
+      <button onclick="document.getElementById('impfile').click()">Bring a character file…</button></div>
+      <p><b>Saved game</b><br><span class="small">Only while nobody plays from a browser (single player on the board).</span></p>
+      <div class="row"><button onclick="download('api/save')">Download the saved game</button>
+      <button onclick="document.getElementById('savefile').click()">Upload a saved game…</button><input type="file" id="savefile" style="display:none" onchange="uploadSave(this)"></div>
+      <p><b>The board</b></p>
+      <div class="row"><button onclick="openOv('wifi')">Wi-Fi network</button><a href="log.txt" download="moriadeck-log.txt"><button>Download the log</button></a></div>
+      <p id="toolMsg" class="small"></p>
+      <div class="row"><span style="flex:1"></span><button onclick="closeOv()">Close</button></div>`;
+  } else if (curOv === 'wifi') {
+    d.innerHTML = `<h2>Wi-Fi</h2><p id="wifiState" class="small">…</p>
+      <div class="list" id="nets"><p class="small">Looking for networks…</p></div>
+      <div class="row"><label>Network <input id="wssid"></label><label>Password <input id="wpass" type="password"></label><button class="gold" onclick="setWifi()">Join</button></div>
+      <div class="row"><span style="flex:1"></span><button onclick="openOv('tools')">Back</button></div>`;
+    api('api/wifi').then(w => { $('wifiState').textContent = w.state === 'connected' ? `Connected: http://${w.ip}` : `${w.state}${w.why ? ': ' + w.why : ''} · hotspot ${w.hotspot}`; });
+    api('api/scan').then(l => { if (!Array.isArray(l)) return; $('nets').innerHTML = l.map(n => `<button onclick="document.getElementById('wssid').value=this.dataset.s" data-s="${esc(n.ssid)}"><span>${esc(n.ssid)}</span><span class="small">${n.rssi} dBm${n.secure ? '' : ' open'}</span></button>`).join('') || '<p class="small">No networks found.</p>'; });
+  }
+}
+async function download(url) {
+  const r = await fetch(url, { cache:'no-store' });
+  const ct = r.headers.get('Content-Type') || '';
+  if (!r.ok || (ct.includes('json') && !(r.headers.get('Content-Disposition') || '').includes('attachment'))) {
+    let e = 'failed'; try { e = (await r.json()).error; } catch (x) {}
+    const m = $('toolMsg'); if (m) m.textContent = e; else alert(e); return;
+  }
+  const blob = await r.blob(), cd = r.headers.get('Content-Disposition') || '', m = cd.match(/filename="([^"]+)"/);
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = m ? m[1] : 'moriadeck'; a.click();
+}
+async function uploadSave(input) {
+  const f = input.files[0]; if (!f) return;
+  const j = await api('api/save', { method:'POST', body: await f.arrayBuffer() });
+  $('toolMsg').textContent = j.error || 'Saved game loaded on the board.';
+  input.value = '';
+}
+async function setWifi() {
+  const body = `ssid=${encodeURIComponent($('wssid').value)}&pass=${encodeURIComponent($('wpass').value)}`;
+  const w = await api('api/wifi', { method:'POST', body, headers:{ 'Content-Type':'application/x-www-form-urlencoded' } });
+  $('wifiState').textContent = 'Joining… the board stays on its hotspot meanwhile.';
+}
+
+// ---------------- keyboard and view taps ----------------
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || pid < 0) return;
+  if (curOv) { if (e.key === 'Escape') closeOv(); return; }
+  const k = e.key.toLowerCase(), m = { arrowup:'fwd', w:'fwd', arrowdown:'back', s:'back', arrowleft:'turnl', q:'turnl', arrowright:'turnr', e:'turnr', a:'sleft', d:'sright', r:'rest', t:'dig', f:'search', '>':'stairs', '<':'stairs', '.':'wait' }[k];
+  if (m) { act(m); e.preventDefault(); return; }
+  if (k === 'i') openBag(0); else if (k === 'c') openSpells(); else if (k === 'm') openMap(); else if (k === 'z') openBag(11);
+});
+cv.addEventListener('pointerdown', e => {
+  const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+  act(x < 0.25 ? 'turnl' : x > 0.75 ? 'turnr' : y < 0.66 ? 'fwd' : 'back');
+});
+window.addEventListener('pagehide', () => { if (pid > 0) navigator.sendBeacon && navigator.sendBeacon(`api/leave?${q()}`); });
+
+// ---------------- start ----------------
+(async function start() {
+  $('jname').value = localStorage.getItem('moriadeck_name') || 'Wanderer';
+  D = await api('api/data');
+  loadPak();
+  const info = await api('api/info');
+  if (info.running && await tryResume()) poll(); else showJoin(info);
+  setInterval(() => { if (pid >= 0) poll(); }, 160);
+  setInterval(async () => { if (pid < 0) showJoin(await api('api/info')); }, 4000);
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MoriaDeck by AC9HP</title>
+<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<style>
+body { margin:0; background:#0d1317; color:#dce5ea; font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+.wrap { max-width:980px; margin:0 auto; padding:24px; }
+h1 { color:#d4af5a; letter-spacing:4px; font-size:44px; margin:0; text-shadow:0 2px 0 #5a3c08, 0 0 20px rgba(212,175,90,.35); }
+h2 { color:#d4af5a; margin-top:36px; }
+a { color:#d4af5a; }
+.card { background:#151e25; border:1px solid #2a3944; border-radius:12px; padding:18px; margin:14px 0; }
+img { max-width:100%; border-radius:8px; border:1px solid #2a3944; }
+.grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+@media (max-width:700px) { .grid { grid-template-columns:1fr; } }
+.small { color:#8498a5; font-size:14px; }
+code { background:#0a0f12; padding:2px 6px; border-radius:4px; }
+esp-web-install-button button { font:inherit; font-weight:700; color:#d4af5a; background:#3a3018; border:1px solid #d4af5a; border-radius:8px; padding:12px 22px; cursor:pointer; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <img src="img/splash.png" alt="MoriaDeck by AC9HP" style="border:none">
+  <p>A Moria-style 3D dungeon crawler for the <b>RigDeck board</b> (Waveshare ESP32-P4-WIFI6-Touch-LCD-7B).
+  Fifty levels of mines below the town of Moria, and the Balrog at the bottom. Friends join from a browser.</p>
+  <div class="grid"><img src="img/dungeon.png" alt="A corridor"><img src="img/dragon.png" alt="A dragon"></div>
+
+  <h2>With MultiDeck</h2>
+  <div class="card">
+    Download <a href="firmware/MoriaDeck.bin" download>MoriaDeck.bin</a> and <a href="firmware/MoriaDeck.txt" download>MoriaDeck.txt</a>
+    and put them in the <code>firmware</code> folder of MultiDeck's microSD card (or drop the .bin on MultiDeck's web page).
+    Tap the MoriaDeck tile. Power off and on brings MultiDeck back.
+  </div>
+
+  <h2>On its own</h2>
+  <div class="card">
+    <p>In Chrome or Edge on a computer, with the board's USB-C port connected:</p>
+    <esp-web-install-button manifest="manifest.json"><button slot="activate">Install MoriaDeck</button></esp-web-install-button>
+    <p class="small">This replaces MultiDeck in the board's factory slot (MultiDeck's own page puts it back). RigDeck's settings and data stay.</p>
+  </div>
+
+  <h2>The first start</h2>
+  <div class="card">
+    The board needs a FAT32 microSD card. On the first start it joins your Wi-Fi (MultiDeck's or RigDeck's
+    network, or one you pick on the screen) and downloads its pictures and fonts,
+    <a href="assets/moria.pak">assets/moria.pak</a> (3 MB), to <code>moriadeck/</code> on the card. You can also copy that file there yourself.
+    Errors go to <code>moriadeck/log.txt</code> on the card.
+  </div>
+
+  <h2>Playing together</h2>
+  <div class="card">
+    Start a game on the touch screen. Others join the board's hotspot <b>MoriaDeck-XXXXXX</b> (password <code>moriadeck</code>)
+    and open <b>http://192.168.4.1</b>, or use the address the title screen shows on your home network.
+    Each player gets a character and a 3D view in the browser. Characters can be downloaded and brought into another board's game.
+    <p><img src="img/web.png" alt="The web page"></p>
+  </div>
+  <p class="small">MoriaDeck by AC9HP &middot; <a href="https://github.com/wrmichael/MoriaDeck">source on GitHub</a> &middot;
+  after <i>Moria</i> by Robert Alan Koeneke (1983) &middot; MIT licence</p>
+</div>
+</body>
+</html>
