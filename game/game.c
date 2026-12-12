@@ -1336,7 +1336,9 @@ static void change_level(void)
     else game_msg(-1, "You enter a maze of down staircases. (%d ft)", depth * 50);
     if (depth == MAX_DEPTH && !W.balrog_dead) game_msg(-1, "You feel the presence of an ancient evil...");
     plat_sound(SND_STAIRS);
+    uint32_t t0 = plat_ms();
     plat_autosave();
+    if (plat_ms() - t0 > 300) plat_log('W', "saving the game took %lu ms", (unsigned long)(plat_ms() - t0));
 }
 
 static void resolve_turn(void)

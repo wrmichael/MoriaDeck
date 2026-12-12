@@ -54,6 +54,16 @@ static char cc_name[16] = "Adventurer";
 
 bool ui_running(void) { return running; }
 
+static const char *const scr_names[] = {"splash", "card", "net", "wifi", "download", "title", "create", "game", "dead"};
+static const char *const ov_names[] = {"", "bag", "shop", "spells", "map", "menu", "settings", "win", "confirm"};
+// where the screen is, for the log ("game/map")
+const char *ui_where(void)
+{
+    static char b[32];
+    snprintf(b, sizeof b, "%s%s%s", scr_names[scr], ov ? "/" : "", ov_names[ov]);
+    return b;
+}
+
 static bool peeked;                          // the title has looked at the saved game
 static void go(int s) { scr = s; scr_ms = now; ov = OV_NONE; scroll = 0; redraw = true; if (s == S_TITLE) peeked = false; }
 
@@ -356,7 +366,11 @@ static void draw_title(void)
     else { char hn[40], hp[40]; plat_wifi_hotspot(hn, sizeof hn, hp, sizeof hp); snprintf(net_info, sizeof net_info, "Hotspot %s:  http://192.168.4.1", hn); }
     g_text_c(FN_SMALL, SCR_W / 2, SCR_H - 52, C_DIM, net_info);
     g_text_c(FN_SMALL, SCR_W / 2, SCR_H - 28, RGB(0x50, 0x5c, 0x64), pak_ok() ? "MoriaDeck by AC9HP" : "MoriaDeck by AC9HP   (pictures not downloaded: plain colours)");
-    if (ov == OV_CONFIRM_NEW) {
+}
+
+static void draw_confirm_new(void)
+{
+    {
         g_shade(0, 0, SCR_W, SCR_H, 0, 160);
         panel(212, 200, 600, 220);
         g_text_c(FN_MED, SCR_W / 2, 230, C_TXT, "A new character replaces the saved one.");
@@ -810,7 +824,12 @@ static void draw_game(void)
     if (p->shop >= 0 && ov == OV_NONE) { ov = OV_SHOP; shop_tab = 0; }
     if (p->shop < 0 && ov == OV_SHOP) ov = OV_NONE;
     if (p->winner && !win_shown) { win_shown = true; ov = OV_WIN; }
-    if (ov == OV_NONE) view_taps();
+    // with a box open (bag, map, menu...), what is underneath is drawn but must not take the tap:
+    // the map's Close button sits on top of the small map, the bag's buttons on top of the controls
+    int keep_x = tap_x, keep_y = tap_y;
+    bool keep_f = finger, masked = ov != OV_NONE;
+    if (masked) { tap_x = tap_y = -1; finger = false; }
+    if (!masked) view_taps();
     g_fill(0, 0, SCR_W, SCR_H, C_BG);
     r3d_draw(0, VX, VY, VW, VH);
     g_rect(VX - 1, VY - 1, VW + 2, VH + 2, C_LINE);
@@ -821,6 +840,7 @@ static void draw_game(void)
     draw_messages(p);
     draw_controls(p);
     draw_stats(p);
+    if (masked) { tap_x = keep_x; tap_y = keep_y; finger = keep_f; }   // now the box gets it
     switch (ov) {
     case OV_BAG: draw_bag(p); break;
     case OV_SHOP: draw_shop(p); break;
@@ -854,6 +874,13 @@ static uint32_t stamp(void)
 bool ui_step(uint32_t t, bool down, int x, int y)
 {
     now = t;
+    // a trail in the card's log: screens, overlays and levels (to find where things go wrong on the board)
+    {
+        static int last_scr = -1, last_ov = -1;
+        static uint32_t last_lv;
+        if (scr != last_scr || ov != last_ov) { plat_log('I', "screen: %s", ui_where()); last_scr = scr; last_ov = ov; }
+        if (running && W.level_id != last_lv) { plat_log('I', "level %d (%d ft), turn %ld", W.depth, W.depth * 50, (long)W.turn); last_lv = W.level_id; }
+    }
     if (down && !was_down) { tap_x = x; tap_y = y; down_ms = rep_ms = t; redraw = true; }
     if (down != was_down) redraw = true;
     was_down = down;
@@ -909,10 +936,16 @@ void ui_draw(void)
     case S_NET: draw_net(); break;
     case S_WIFI: draw_wifi(); break;
     case S_DOWNLOAD: draw_download(); break;
-    case S_TITLE:
+    case S_TITLE: {
+        int kx = tap_x, ky = tap_y;
+        bool kf = finger, masked = ov != OV_NONE;
+        if (masked) { tap_x = tap_y = -1; finger = false; }
         draw_title();
+        if (masked) { tap_x = kx; tap_y = ky; finger = kf; }
         if (ov == OV_SETTINGS) draw_settings();
+        if (ov == OV_CONFIRM_NEW) draw_confirm_new();
         break;
+    }
     case S_CREATE: draw_create(); break;
     case S_GAME: draw_game(); break;
     case S_DEAD: draw_dead(); break;

@@ -185,6 +185,13 @@ static void run_script(char *s)
             double ms2 = ((t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6) / 200;
             fprintf(stderr, "3D view %.2f ms, whole frame %.2f ms (this PC)\n", ms, ms2);
         }
+        else if (!strcmp(op, "tostairs")) {
+            // tostairs D: stand player 0 on a staircase (D=1 down, 0 up)
+            sscanf(cmd, "%*s %d", &a);
+            int want = a ? T_STAIR_DN : T_STAIR_UP;
+            for (int y = 0; y < MAP_H; y++) for (int x = 0; x < MAP_W; x++) if (W.map[y][x] == want) { W.pl[0].x = W.pl[0].px = (uint8_t)x; W.pl[0].y = W.pl[0].py = (uint8_t)y; }
+            advance(100);
+        }
         else if (!strcmp(op, "seed")) { sscanf(cmd, "%*s %d", &a); W.seed_rng = (uint32_t)a; }
     }
 }

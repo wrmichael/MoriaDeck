@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 #include "esp_log.h"
 #include "esp_heap_caps.h"
+#include "esp_task_wdt.h"
 #include <unistd.h>
 #include "esp_timer.h"
 #include "esp_vfs_fat.h"
@@ -122,22 +123,38 @@ bool plat_multideck(void) { return multideck_present(); }
 void plat_multideck_return(void) { multideck_return(); }
 
 // ---- the screen ------------------------------------------------------------------------------------------------
+// The screen: touch -> game -> draw -> flip. It is watched: the task watchdog reports (to the card's log) if a loop
+// takes more than 10 s, and anything slow is logged with where the screen was.
 static void screen_task(void *arg)
 {
     ui_start(plat_ms());
     board_backlight(plat_get_int("bright", 80));
+    esp_task_wdt_config_t wc = {.timeout_ms = 10000, .idle_core_mask = 0, .trigger_panic = false};
+    if (esp_task_wdt_reconfigure(&wc) != ESP_OK) esp_task_wdt_init(&wc);
+    esp_task_wdt_add(NULL);
     for (;;) {
+        esp_task_wdt_reset();
         int x = 0, y = 0;
+        uint32_t t0 = plat_ms();
         bool down = board_touch(&x, &y);
+        uint32_t t1 = plat_ms();
         app_lock();
+        uint32_t t2 = plat_ms();
         bool draw = ui_step(plat_ms(), down, x, y);
+        uint32_t t3 = plat_ms();
         if (draw) {
             g_target(board_backbuffer());
             ui_draw();
         }
+        uint32_t t4 = plat_ms();
         app_unlock();
         if (draw) board_flip();
-        else vTaskDelay(pdMS_TO_TICKS(15));
+        uint32_t t5 = plat_ms();
+        if (t5 - t0 > 400)
+            ESP_LOGW(TAG, "slow frame on %s: %lu ms (touch %lu, waiting for the game %lu, game %lu, drawing %lu, flip %lu)", ui_where(),
+                     (unsigned long)(t5 - t0), (unsigned long)(t1 - t0), (unsigned long)(t2 - t1), (unsigned long)(t3 - t2),
+                     (unsigned long)(t4 - t3), (unsigned long)(t5 - t4));
+        if (!draw) vTaskDelay(pdMS_TO_TICKS(15));
     }
 }
 

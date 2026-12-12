@@ -7,3 +7,4 @@ bool ui_step(uint32_t now, bool down, int x, int y);
 void ui_draw(void);
 bool ui_running(void);
 void ui_reloaded(void);
+const char *ui_where(void);     // e.g. "game/map", for the log
